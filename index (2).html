@@ -1,0 +1,2183 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TERRA-01 // 全球晝夜與城市燈網觀測圖</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg-void: #03060d;
+      --panel-bg: rgba(7, 13, 24, 0.84);
+      --panel-border: rgba(56, 189, 248, 0.34);
+      --accent-cyan: #38bdf8;
+      --accent-amber: #fbbf24;
+      --accent-gold: #fde68a;
+      --accent-emerald: #34d399;
+      --text-main: #f1f5f9;
+      --text-dim: #94a3b8;
+      --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+      --font-sans: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-void);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      cursor: grab;
+    }
+
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+
+    /* Subtle CRT / Orbital Scanline Overlay */
+    .scanline-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0) 0px,
+        rgba(255, 255, 255, 0) 3px,
+        rgba(56, 189, 248, 0.018) 4px
+      );
+    }
+
+    /* Top-Left System Header */
+    #hud-header {
+      position: fixed;
+      top: 18px;
+      left: 20px;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pulse-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background-color: var(--accent-cyan);
+      box-shadow: 0 0 12px var(--accent-cyan), 0 0 24px var(--accent-cyan);
+      animation: pulseGlow 2.2s infinite ease-in-out;
+    }
+
+    @keyframes pulseGlow {
+      0%, 100% { transform: scale(0.95); opacity: 0.75; }
+      50% { transform: scale(1.25); opacity: 1; }
+    }
+
+    #hud-header h1 {
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #f8fafc;
+      text-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
+    }
+
+    #hud-header .subtitle {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      letter-spacing: 0.14em;
+      color: var(--accent-cyan);
+      padding-left: 19px;
+      opacity: 0.88;
+    }
+
+    /* Left Warp Navigation Sidebar */
+    #warpNav {
+      position: fixed;
+      top: 78px;
+      left: 20px;
+      z-index: 10;
+      width: 244px;
+      max-height: calc(100vh - 110px);
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 4px;
+    }
+
+    #warpNav::-webkit-scrollbar {
+      width: 3px;
+    }
+    #warpNav::-webkit-scrollbar-thumb {
+      background: rgba(56, 189, 248, 0.35);
+      border-radius: 3px;
+    }
+
+    .nav-section-label {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      letter-spacing: 0.14em;
+      color: var(--text-dim);
+      margin: 4px 0 2px 2px;
+      text-transform: uppercase;
+    }
+
+    .warp-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 8px 11px;
+      background: rgba(8, 15, 28, 0.78);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      border-left: 3px solid var(--node-color, #38bdf8);
+      border-radius: 4px;
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      text-align: left;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: all 0.2s ease;
+    }
+
+    .warp-btn:hover {
+      background: rgba(16, 33, 60, 0.9);
+      border-color: rgba(56, 189, 248, 0.6);
+      transform: translateX(3px);
+    }
+
+    .warp-btn.active {
+      background: rgba(14, 116, 144, 0.34);
+      border-color: var(--accent-cyan);
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.28);
+    }
+
+    .warp-btn.child-btn {
+      padding-left: 14px;
+      font-size: 0.74rem;
+      background: rgba(6, 11, 22, 0.72);
+    }
+
+    .warp-badge {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--node-color, #38bdf8);
+      box-shadow: 0 0 8px var(--node-color, #38bdf8);
+      flex-shrink: 0;
+    }
+
+    /* Top-Right Chrono & Terminator Control Bar */
+    #chronoBar {
+      position: fixed;
+      top: 18px;
+      right: 20px;
+      z-index: 12;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 14px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 6px;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
+    }
+
+    .chrono-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 4px;
+      color: var(--accent-cyan);
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .chrono-btn:hover {
+      background: rgba(56, 189, 248, 0.28);
+    }
+
+    .chrono-btn.paused {
+      background: rgba(251, 191, 36, 0.18);
+      border-color: var(--accent-amber);
+      color: var(--accent-amber);
+    }
+
+    .slider-group {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.72rem;
+      color: var(--text-dim);
+    }
+
+    .slider-group label {
+      white-space: nowrap;
+      font-weight: 500;
+    }
+
+    .slider-group input[type="range"] {
+      width: 86px;
+      accent-color: var(--accent-cyan);
+      cursor: pointer;
+    }
+
+    .slider-group.sun-slider input[type="range"] {
+      width: 105px;
+      accent-color: var(--accent-amber);
+    }
+
+    .mono-val {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: #f8fafc;
+      min-width: 44px;
+      text-align: right;
+    }
+
+    /* Right Telemetry Inspector Panel */
+    #panel {
+      position: fixed;
+      top: 76px;
+      right: 20px;
+      z-index: 11;
+      width: 346px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      clip-path: polygon(
+        14px 0%,
+        100% 0%,
+        100% calc(100% - 14px),
+        calc(100% - 14px) 100%,
+        0% 100%,
+        0% 14px
+      );
+      backdrop-filter: blur(12px);
+      padding: 16px 18px 18px;
+      box-shadow: 0 14px 38px rgba(0, 0, 0, 0.68);
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+
+    #panel.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(18px);
+    }
+
+    #panel::-webkit-scrollbar {
+      width: 4px;
+    }
+    #panel::-webkit-scrollbar-thumb {
+      background: rgba(56, 189, 248, 0.35);
+      border-radius: 4px;
+    }
+
+    /* Corner Brackets */
+    .corner-bracket {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-color: var(--accent-cyan);
+      border-style: solid;
+      pointer-events: none;
+    }
+    .cb-tr { top: 6px; right: 6px; border-width: 2px 2px 0 0; }
+    .cb-bl { bottom: 6px; left: 6px; border-width: 0 0 2px 2px; }
+
+    .panel-top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .persona-badge {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      letter-spacing: 0.12em;
+      color: var(--accent-cyan);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      padding: 3px 8px;
+      border-radius: 3px;
+    }
+
+    .close-panel-btn {
+      background: transparent;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      color: var(--text-dim);
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 3px;
+      cursor: pointer;
+    }
+    .close-panel-btn:hover {
+      color: #fff;
+      border-color: var(--accent-cyan);
+    }
+
+    .node-title {
+      font-size: 1.08rem;
+      font-weight: 700;
+      color: #f8fafc;
+      margin-bottom: 3px;
+      letter-spacing: 0.03em;
+    }
+
+    .node-sector {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--accent-amber);
+      margin-bottom: 12px;
+      letter-spacing: 0.08em;
+    }
+
+    /* Live Frame Metrics Grid */
+    .live-metrics {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 6px;
+      margin-bottom: 12px;
+      padding: 9px 10px;
+      background: rgba(3, 8, 18, 0.65);
+      border: 1px solid rgba(56, 189, 248, 0.2);
+      border-radius: 4px;
+    }
+
+    .metric-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.72rem;
+    }
+
+    .metric-label {
+      color: var(--text-dim);
+    }
+
+    .metric-value {
+      font-family: var(--font-mono);
+      color: var(--accent-cyan);
+      font-weight: 600;
+    }
+
+    /* Tactical Assessment Cards */
+    .tactical-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .tac-card {
+      padding: 8px 10px;
+      background: rgba(15, 23, 42, 0.68);
+      border-radius: 4px;
+      border-left: 3px solid var(--accent-emerald);
+    }
+
+    .tac-card.warn {
+      border-left-color: var(--accent-amber);
+    }
+
+    .tac-card-title {
+      font-size: 0.73rem;
+      font-weight: 700;
+      margin-bottom: 3px;
+      color: #f8fafc;
+    }
+
+    .tac-card.warn .tac-card-title {
+      color: var(--accent-gold);
+    }
+
+    .tac-card-desc {
+      font-size: 0.71rem;
+      line-height: 1.45;
+      color: #cbd5e1;
+    }
+
+    /* Key-Value Telemetry Table */
+    .stats-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 12px;
+      font-size: 0.73rem;
+    }
+
+    .stats-table tr {
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    }
+
+    .stats-table td {
+      padding: 5px 2px;
+    }
+
+    .stats-table td:first-child {
+      color: var(--text-dim);
+    }
+
+    .stats-table td:last-child {
+      text-align: right;
+      font-family: var(--font-mono);
+      color: #f1f5f9;
+    }
+
+    .summary-box {
+      padding: 9px 11px;
+      background: rgba(56, 189, 248, 0.07);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      border-radius: 4px;
+      font-size: 0.74rem;
+      line-height: 1.55;
+      color: #e2e8f0;
+    }
+
+    /* Bottom Helper Hint */
+    #hint-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 20px;
+      z-index: 9;
+      font-size: 0.7rem;
+      color: rgba(148, 163, 184, 0.85);
+      background: rgba(5, 10, 20, 0.65);
+      padding: 5px 10px;
+      border-radius: 4px;
+      border: 1px solid rgba(56, 189, 248, 0.16);
+      pointer-events: none;
+    }
+
+    @media (max-width: 920px) {
+      #chronoBar {
+        top: auto;
+        bottom: 12px;
+        right: 12px;
+        left: 12px;
+        justify-content: space-between;
+      }
+      #warpNav {
+        width: 195px;
+        top: 68px;
+      }
+      #panel {
+        width: 300px;
+        top: 68px;
+        max-height: calc(100vh - 140px);
+      }
+      #hint-bar {
+        display: none;
+      }
+    }
+
+    @media (max-width: 640px) {
+      #warpNav {
+        display: none;
+      }
+      #panel {
+        width: calc(100vw - 24px);
+        right: 12px;
+        left: 12px;
+        max-height: 44vh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- WebGL Canvas Container -->
+  <div id="canvas-container"></div>
+  <div class="scanline-overlay"></div>
+
+  <!-- Top-Left System Title -->
+  <header id="hud-header">
+    <div class="title-row">
+      <span class="pulse-dot"></span>
+      <h1>TERRA-01 // 全球晝夜與城市燈網觀測圖</h1>
+    </div>
+    <div class="subtitle">ORBITAL TELEMETRY // 3D EARTH &amp; NIGHT LIGHTS MAP</div>
+  </header>
+
+  <!-- Left Warp Navigation Sidebar -->
+  <nav id="warpNav" aria-label="軌道觀測節點導航"></nav>
+
+  <!-- Top-Right Chrono & Terminator Control Bar -->
+  <div id="chronoBar">
+    <button id="freezeBtn" class="chrono-btn" title="快捷鍵：空白鍵 (Space)">
+      <span id="freezeIcon">❚❚</span>
+      <span id="freezeText">定格時間</span>
+    </button>
+
+    <div class="slider-group">
+      <label for="speedSlider">自轉速率</label>
+      <input id="speedSlider" type="range" min="0.1" max="5.0" step="0.1" value="1.0" />
+      <span id="speedVal" class="mono-val">1.0x</span>
+    </div>
+
+    <div class="slider-group sun-slider">
+      <label for="sunSlider">晨昏線 / UTC</label>
+      <input id="sunSlider" type="range" min="0" max="360" step="1" value="35" />
+      <span id="sunVal" class="mono-val">02:20</span>
+    </div>
+  </div>
+
+  <!-- Right Telemetry Inspector Panel -->
+  <aside id="panel">
+    <div class="corner-bracket cb-tr"></div>
+    <div class="corner-bracket cb-bl"></div>
+
+    <div class="panel-top-bar">
+      <span class="persona-badge" id="panelPersona">ORBITAL-SCAN // GEO-HUD</span>
+      <button class="close-panel-btn" id="closePanelBtn">收合 [×]</button>
+    </div>
+
+    <div class="node-title" id="panelTitle">地球本體 / TERRA-01</div>
+    <div class="node-sector" id="panelSector">SECTOR-00 // PLANETARY PRIMARY BODY</div>
+
+    <div class="live-metrics">
+      <div class="metric-row">
+        <span class="metric-label">3D 軌道座標 (XYZ)</span>
+        <span class="metric-value" id="liveCoords">0.00, 0.00, 0.00</span>
+      </div>
+      <div class="metric-row">
+        <span class="metric-label">地心 / 軌道距離</span>
+        <span class="metric-value" id="liveDist">0.00 R⊕</span>
+      </div>
+      <div class="metric-row">
+        <span class="metric-label">當地太陽高度與晝夜狀態</span>
+        <span class="metric-value" id="liveSolar">監測中...</span>
+      </div>
+    </div>
+
+    <div class="tactical-cards" id="panelCards"></div>
+    <table class="stats-table" id="panelStats"></table>
+    <div class="summary-box" id="panelSummary"></div>
+  </aside>
+
+  <div id="hint-bar">
+    左鍵拖曳旋轉視角 ｜ 滾輪縮放 ｜ 點擊地球光標或衛星查看夜間燈網遙測 ｜ 空白鍵定格時間
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * 1. SCENE_CONFIG & NODES_DATA (繁體中文 + 軌道遙測設定)
+     * =========================================================================
+     */
+    const SCENE_CONFIG = {
+      earthRadius: 2.2,
+      axialTiltDeg: 23.44,
+      cloudRadiusRatio: 1.015,
+      atmoRadiusRatio: 1.068,
+      defaultCameraPos: new THREE.Vector3(0.4, 2.2, 6.4),
+      starCount: 3600
+    };
+
+    const NODES_DATA = [
+      {
+        id: 'earth',
+        type: 'primary',
+        name: '地球本體 / TERRA-01',
+        sector: 'SECTOR-00 // 全球晝夜晨昏線與都市光害總覽',
+        persona: 'PLANETARY-CORE // LEVEL-1',
+        color: '#38bdf8',
+        cameraDist: 5.8,
+        cards: [
+          {
+            severity: 'safe',
+            title: '晨昏線散射與海洋鏡面反射正常',
+            desc: '大氣瑞利散射層（1.068 R⊕）與雲層對流帶（1.015 R⊕）即時演算中，可拖動右上角「晨昏線 / UTC」滑桿觀察各洲入夜點燈過程。'
+          },
+          {
+            severity: 'warn',
+            title: '北半球中緯度都市光害走廊高度集中',
+            desc: '全球超過 78% 的人工夜間光通量集中於北緯 20° 至 55° 之間的沿海平原、大河三角洲與跨國高速路網。'
+          }
+        ],
+        stats: [
+          ['赤道半徑', '6,378.1 km (2.20 單位)'],
+          ['黃赤交角 (自轉傾角)', '23.44°'],
+          ['大氣散射層厚度', '+6.8% R⊕ (Fresnel GLSL)'],
+          ['夜間燈網色溫光譜', '2200K 琥珀橘 — 4200K 暖白'],
+          ['海洋 / 陸地覆蓋比', '70.8% / 29.2%']
+        ],
+        summary: '地球夜間燈光分布忠實反映人類聚落、交通動脈與經濟活動密度。當太陽西沉越過晨昏線（Terminator）時，沿岸都會核心率先點亮暖白光簇，並透過琥珀色公路與鐵路光帶串聯內陸城市群。'
+      },
+      {
+        id: 'east-asia',
+        type: 'beacon',
+        parentId: 'earth',
+        name: '└ 東亞都市光帶 / NODE-EA',
+        sector: 'SECTOR-EA // 西太平洋與東亞高密度燈網',
+        persona: 'SURFACE-BEACON // LAT 31.2°N',
+        color: '#fde68a',
+        lat: 31.2,
+        lon: 121.5,
+        cameraDist: 3.85,
+        cards: [
+          {
+            severity: 'warn',
+            title: '超高密度沿海連續都會帶',
+            desc: '長三角、珠三角、京津冀、台灣西部走廊（台北—台中—高雄）、首爾首都圈與日本太平洋帶狀都市群構成全球最密集夜間光網。'
+          },
+          {
+            severity: 'safe',
+            title: '海域航道與漁業作業光帶辨識',
+            desc: '東海、台灣海峽與瀨戶內海周邊呈現清晰岸線輪廓，內陸則沿長江與華北平原鐵路幹線向外輻射。'
+          }
+        ],
+        stats: [
+          ['觀測基準座標', '31.20°N, 121.50°E'],
+          ['核心都會群', '東京 / 上海 / 台北 / 首爾 / 香港'],
+          ['峰值輻射亮度', '98.4 nW/cm²/sr (極高)'],
+          ['光網結構特徵', '多核心沿海弧帶 + 內陸放射網']
+        ],
+        summary: '東亞區域在入夜後展現極為銳利的海岸線輪廓。台灣西部平原自基隆至屏東形成連續金黃光帶，與對岸珠三角、長三角及日本本州太平洋沿岸遙相呼應。'
+      },
+      {
+        id: 'euro-core',
+        type: 'beacon',
+        parentId: 'earth',
+        name: '└ 歐洲核心燈網 / NODE-EU',
+        sector: 'SECTOR-EU // 藍香蕉經濟帶與全歐蜘蛛網路',
+        persona: 'SURFACE-BEACON // LAT 50.1°N',
+        color: '#fbbf24',
+        lat: 50.1,
+        lon: 8.7,
+        cameraDist: 3.95,
+        cards: [
+          {
+            severity: 'safe',
+            title: '典型蛛網狀城際交通光廊',
+            desc: '以倫敦、巴黎、比荷盧、德國魯爾工業區至北義大利波河平原為軸心，呈現高度均勻的網狀城鎮分布。'
+          },
+          {
+            severity: 'warn',
+            title: '莫斯科放射狀星形光網對比',
+            desc: '東歐平原以莫斯科為中心呈現明顯的環狀與放射線公路光束，與西歐高密度網格形成鮮明地理對比。'
+          }
+        ],
+        stats: [
+          ['觀測基準座標', '50.10°N, 8.70°E'],
+          ['核心都會群', '倫敦 / 巴黎 / 萊茵-魯爾 / 米蘭'],
+          ['峰值輻射亮度', '91.2 nW/cm²/sr (高)'],
+          ['光網結構特徵', '高密度蜘蛛網格 + 波河平原走廊']
+        ],
+        summary: '歐洲夜間燈光受阿爾卑斯山脈地形分隔明顯：山脈區呈現暗色帶，而北側的西歐平原與南側的義大利半島則佈滿細密如神經網絡般的城鎮光點。'
+      },
+      {
+        id: 'na-corridor',
+        type: 'beacon',
+        parentId: 'earth',
+        name: '└ 北美東岸走廊 / NODE-NA',
+        sector: 'SECTOR-NA // 波士頓-華盛頓與五大湖工業帶',
+        persona: 'SURFACE-BEACON // LAT 40.7°N',
+        color: '#38bdf8',
+        lat: 40.7,
+        lon: -74.0,
+        cameraDist: 4.0,
+        cards: [
+          {
+            severity: 'safe',
+            title: 'BosWash 巨型都會帶與格狀路網',
+            desc: '波士頓、紐約、費城至華盛頓特區連成一線；中西部五大湖周邊則展現規律的東西/南北向州際公路網格。'
+          },
+          {
+            severity: 'warn',
+            title: '西經 100 度線東西密度斷層',
+            desc: '北美大陸在西經 100° 附近出現顯著人口與燈光分界，洛磯山脈以西僅在加州沿岸與西雅圖呈現集中光團。'
+          }
+        ],
+        stats: [
+          ['觀測基準座標', '40.70°N, 74.00°W'],
+          ['核心都會群', '紐約 / 芝加哥 / 多倫多 / 洛杉磯'],
+          ['峰值輻射亮度', '95.6 nW/cm²/sr (極高)'],
+          ['光網結構特徵', '沿岸線性走廊 + 內陸正交路網']
+        ],
+        summary: '從低地球軌道俯瞰北美夜景，大西洋沿岸與五大湖區的光害連成一片璀璨光海，清晰勾勒出北美大陸東半部的交通與工業骨架。'
+      },
+      {
+        id: 'nile-delta',
+        type: 'beacon',
+        parentId: 'earth',
+        name: '└ 尼羅河生命線 / NODE-AF',
+        sector: 'SECTOR-AF // 撒哈拉暗區中的文明光帶',
+        persona: 'SURFACE-BEACON // LAT 30.0°N',
+        color: '#34d399',
+        lat: 30.0,
+        lon: 31.2,
+        cameraDist: 3.9,
+        cards: [
+          {
+            severity: 'safe',
+            title: '地理水文決定聚落分布的極致範例',
+            desc: '在漆黑的撒哈拉與阿拉伯沙漠包圍下，開羅三角洲呈現扇形璀璨光簇，並沿尼羅河谷向南延伸出狹長金色絲帶。'
+          },
+          {
+            severity: 'warn',
+            title: '紅海與波斯灣沿岸能源走廊',
+            desc: '蘇伊士運河、黎凡特東地中海沿岸及波斯灣產油區沿岸亦呈現高對比線性燈光分布。'
+          }
+        ],
+        stats: [
+          ['觀測基準座標', '30.00°N, 31.20°E'],
+          ['核心都會群', '開羅 / 亞歷山卓 / 杜拜 / 特拉維夫'],
+          ['峰值輻射亮度', '86.0 nW/cm²/sr (高對比)'],
+          ['光網結構特徵', '三角洲扇形 + 河谷線性聚落']
+        ],
+        summary: '尼羅河流域是太空觀測中最具辨識度的夜間地標之一：超過 95% 的埃及人口集中於占國土面積僅 4% 的河谷與三角洲，在夜視圖中宛如一朵發光的蓮花。'
+      },
+      {
+        id: 'iss',
+        type: 'orbit',
+        parentId: 'earth',
+        name: '└ 國際太空站 / ISS-LEO',
+        sector: 'SECTOR-LEO // 低地球軌道觀測平台 (51.6° 傾角)',
+        persona: 'ORBITAL-CRAFT // ALT 408 KM',
+        color: '#22d3ee',
+        orbitRadius: 2.68,
+        inclinationDeg: 51.6,
+        orbitSpeed: 0.42,
+        initialPhase: 0.6,
+        cameraDist: 1.45,
+        cards: [
+          {
+            severity: 'safe',
+            title: '低軌道夜景攝影最佳觀測高度',
+            desc: '軌道傾角 51.6° 使太空站每 92 分鐘繞行地球一圈，每日經歷 16 次日出與日落，能清晰拍攝大氣氣輝（Airglow）與城市光網。'
+          },
+          {
+            severity: 'warn',
+            title: '高速軌道交會與晨昏線穿越',
+            desc: '軌道速度約 7.66 km/s，在穿越晨昏線時太陽能板會迎來金色日照閃光。'
+          }
+        ],
+        stats: [
+          ['平均軌道高度', '408 km (模擬比例 2.68 R⊕)'],
+          ['軌道傾角', '51.60° (覆蓋全球主要人口帶)'],
+          ['公轉週期', '92.9 分鐘 / 圈'],
+          ['任務功能', '地球觀測 / 微重力實驗 / 夜間攝影']
+        ],
+        summary: '國際太空站（ISS）沿 51.6° 傾角軌道運行，其飛行軌跡恰好涵蓋地球上絕大多數人口密集區，眾多經典的地球夜景與極光照片皆拍攝於此軌道。'
+      },
+      {
+        id: 'moon',
+        type: 'orbit',
+        parentId: 'earth',
+        name: '└ 月球 / LUNA-01',
+        sector: 'SECTOR-LUNAR // 天然衛星與潮汐同步軌道',
+        persona: 'NATURAL-SATELLITE // LUNA',
+        color: '#cbd5e1',
+        radius: 0.42,
+        orbitRadius: 6.2,
+        inclinationDeg: 5.14,
+        orbitSpeed: 0.085,
+        initialPhase: 2.35,
+        cameraDist: 2.2,
+        cards: [
+          {
+            severity: 'safe',
+            title: '程序化月海（Maria）與環形山地形',
+            desc: '正面玄武岩暗色月海與高地撞擊坑透過 3D 球面噪音即時生成，並隨太陽光方向呈現真實盈虧月相。'
+          },
+          {
+            severity: 'safe',
+            title: '5.14° 白道面軌道傾角',
+            desc: '軌道相對於黃道面傾斜 5.14°，與地球穩定維繫地月系統角動量與海洋潮汐週期。'
+          }
+        ],
+        stats: [
+          ['月球半徑', '1,737.4 km (約 0.27 R⊕)'],
+          ['白道面傾角', '5.14°'],
+          ['自轉與公轉關係', '潮汐鎖定 (1:1 同步自轉)'],
+          ['表面反照率', '0.12 (玄武岩月海與斜長岩高地)']
+        ],
+        summary: '月球作為地球唯一的天然衛星，其盈虧月相與地球的晝夜晨昏線受同一顆太陽光源驅動，從地月系統視角可同時觀察雙天體的日照同步變化。'
+      }
+    ];
+
+    /**
+     * =========================================================================
+     * 2. PROCEDURAL 3D SPHERICAL NOISE & WORLD CONTINENTS GENERATOR
+     * =========================================================================
+     */
+    function fract(x) {
+      return x - Math.floor(x);
+    }
+
+    function hash3(x, y, z) {
+      const h = x * 127.1 + y * 311.7 + z * 74.7;
+      return fract(Math.sin(h) * 43758.5453123);
+    }
+
+    function noise3D(x, y, z) {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      const iz = Math.floor(z);
+      const fx = x - ix;
+      const fy = y - iy;
+      const fz = z - iz;
+      const ux = fx * fx * (3.0 - 2.0 * fx);
+      const uy = fy * fy * (3.0 - 2.0 * fy);
+      const uz = fz * fz * (3.0 - 2.0 * fz);
+
+      const n000 = hash3(ix, iy, iz);
+      const n100 = hash3(ix + 1, iy, iz);
+      const n010 = hash3(ix, iy + 1, iz);
+      const n110 = hash3(ix + 1, iy + 1, iz);
+      const n001 = hash3(ix, iy, iz + 1);
+      const n101 = hash3(ix + 1, iy, iz + 1);
+      const n011 = hash3(ix, iy + 1, iz + 1);
+      const n111 = hash3(ix + 1, iy + 1, iz + 1);
+
+      const nx00 = n000 + (n100 - n000) * ux;
+      const nx10 = n010 + (n110 - n010) * ux;
+      const nx01 = n001 + (n101 - n001) * ux;
+      const nx11 = n011 + (n111 - n011) * ux;
+
+      const nxy0 = nx00 + (nx10 - nx00) * uy;
+      const nxy1 = nx01 + (nx11 - nx01) * uy;
+
+      return nxy0 + (nxy1 - nxy0) * uz;
+    }
+
+    function fbm3D(x, y, z, octaves = 5) {
+      let value = 0.0;
+      let amp = 0.5;
+      let freq = 1.0;
+      for (let i = 0; i < octaves; i++) {
+        value += amp * noise3D(x * freq, y * freq, z * freq);
+        freq *= 2.05;
+        amp *= 0.5;
+      }
+      return value;
+    }
+
+    function ridge3D(x, y, z, octaves = 4) {
+      let value = 0.0;
+      let amp = 0.5;
+      let freq = 1.0;
+      for (let i = 0; i < octaves; i++) {
+        let n = 1.0 - Math.abs(noise3D(x * freq, y * freq, z * freq) * 2.0 - 1.0);
+        n = n * n;
+        value += amp * n;
+        freq *= 2.1;
+        amp *= 0.5;
+      }
+      return value;
+    }
+
+    // Accurate world landmass polygons [lon, lat]
+    const WORLD_POLYGONS = [
+      // North America
+      [
+        [-168, 66], [-162, 60], [-152, 60], [-140, 60], [-130, 54], [-125, 49], [-124, 40],
+        [-118, 34], [-112, 31], [-110, 24], [-105, 20], [-95, 16], [-88, 15], [-84, 10],
+        [-79, 9], [-83, 15], [-88, 21], [-90, 21], [-97, 26], [-94, 29], [-89, 29],
+        [-83, 30], [-81, 25], [-80, 27], [-81, 31], [-76, 35], [-74, 40], [-70, 42],
+        [-67, 45], [-61, 46], [-66, 50], [-56, 52], [-64, 60], [-78, 62], [-82, 55],
+        [-92, 57], [-94, 64], [-85, 69], [-105, 70], [-125, 70], [-140, 70], [-156, 71], [-166, 68]
+      ],
+      // Greenland
+      [
+        [-52, 60], [-44, 60], [-36, 65], [-22, 70], [-18, 77], [-28, 82], [-48, 82],
+        [-65, 78], [-58, 72], [-53, 66]
+      ],
+      // Cuba & Hispaniola
+      [[-84.5, 22], [-79, 22.5], [-74.5, 20], [-78, 20.5], [-83, 21.5]],
+      [[-74, 18.5], [-68.5, 18.5], [-69.5, 19.8], [-73.5, 19.8]],
+      // South America
+      [
+        [-79, 9], [-75, 11], [-68, 11], [-61, 9], [-52, 4], [-48, 0], [-42, -3],
+        [-35, -6], [-35, -10], [-39, -15], [-41, -22], [-48, -26], [-53, -33],
+        [-58, -38], [-63, -41], [-66, -47], [-68, -54], [-73, -54], [-75, -46],
+        [-72, -36], [-71, -28], [-70, -18], [-76, -14], [-81, -5], [-80, 1]
+      ],
+      // UK & Ireland
+      [[-5.5, 50], [1.5, 51], [1.5, 53], [-1.5, 55], [-3, 58.5], [-5.5, 58], [-4.5, 54], [-5, 51.5]],
+      [[-10, 51.5], [-6, 52], [-6, 55], [-9.5, 54.5]],
+      // Iceland
+      [[-24, 64], [-14, 64], [-14, 66.4], [-23, 66.2]],
+      // Eurasia (Europe + Asia)
+      [
+        [-9, 37], [-9, 43], [-2, 43.5], [-4.5, 48], [2, 51], [8, 54], [9, 57], [11, 54],
+        [15, 54], [20, 55], [24, 59], [29, 60], [21, 60], [20, 64], [25, 65], [18, 68],
+        [12, 65], [6, 62], [5, 59], [10, 59], [15, 62], [28, 70], [42, 67], [55, 70],
+        [72, 72], [104, 77], [135, 72], [165, 69], [178, 66], [170, 60], [160, 54],
+        [156, 51], [162, 58], [142, 59], [138, 53], [132, 43], [129, 35], [126, 37],
+        [124, 40], [118, 39], [122, 37], [120, 35], [122, 31], [121, 28], [117, 23.5],
+        [110, 20.5], [108, 21.5], [106, 17], [109, 12], [104, 10], [101, 13], [103, 2],
+        [100, 6], [98, 16], [92, 22], [88, 22], [85, 19], [80, 13], [77.5, 8], [73, 16],
+        [70, 22], [67, 25], [60, 25], [56, 27], [50, 30], [48, 29], [55, 24], [59, 22],
+        [53, 16], [44, 13], [41, 18], [35, 28], [34, 32], [36, 36], [27, 37], [26, 40],
+        [29, 41], [39, 41], [37, 45], [31, 46], [28, 42], [24, 40], [23, 37], [20, 39],
+        [14, 45], [13, 44], [18, 40], [15.5, 38], [13, 41], [9, 44], [5, 43], [3, 42],
+        [-1, 37], [-5.5, 36]
+      ],
+      // Italy Sicily & Sardinia
+      [[12.5, 37.8], [15.5, 38.2], [15.1, 36.8]],
+      [[8.3, 39], [9.7, 39], [9.6, 41.2], [8.3, 41]],
+      // Africa
+      [
+        [-17, 15], [-16, 21], [-13, 27], [-6, 35.8], [3, 36.8], [10, 37], [11, 33],
+        [20, 32.5], [25, 31.5], [32.5, 31.5], [34, 28], [38, 21], [43, 11.5], [51, 12],
+        [49, 5], [41, -2], [40, -10], [36, -18], [35, -24], [31, -30], [26, -34],
+        [18.5, -34.5], [17, -29], [14.5, -22], [12, -16], [12, -6], [9, 0], [9, 4],
+        [4, 6], [-2, 5], [-8, 4.5], [-13, 8.5]
+      ],
+      // Madagascar
+      [[44, -25], [47, -25.2], [50.2, -15.5], [49.2, -12.2], [46.5, -16], [43.5, -21]],
+      // Sri Lanka
+      [[79.8, 6.2], [81.8, 6.5], [81.2, 9.5], [79.8, 8.8]],
+      // Taiwan
+      [[120.1, 22.0], [120.9, 21.9], [121.9, 25.1], [121.4, 25.2], [120.2, 23.6]],
+      // Hainan
+      [[108.7, 18.4], [110.9, 18.6], [110.7, 20.1], [109.1, 19.8]],
+      // Japan (Kyushu, Honshu, Hokkaido)
+      [[130, 31.3], [131.8, 31.5], [131.5, 33.8], [129.8, 33.4]],
+      [[131, 34], [135.5, 33.6], [137.5, 34.7], [140.8, 35.6], [142, 39.5], [141.2, 41.3], [139.8, 40.5], [137, 37], [132.5, 35.3]],
+      [[140, 42], [145.5, 43], [145, 44.3], [141.7, 45.4], [140.2, 43.3]],
+      // Philippines (Luzon & Mindanao)
+      [[120, 14], [122.5, 13.2], [124, 13], [122.3, 18.3], [120.4, 18.2]],
+      [[122, 6.8], [126.2, 6.5], [126.4, 9.6], [123.5, 8.6]],
+      // Indonesia & Malaysia (Sumatra, Java, Borneo, Sulawesi, New Guinea)
+      [[95.3, 5.5], [99, 3.5], [104.5, -1.5], [105.8, -5.8], [103.5, -5.5], [99, 0.5]],
+      [[105.5, -6.2], [110.5, -6.8], [114.4, -7.8], [114.2, -8.7], [108, -7.7], [105.4, -6.8]],
+      [[109, 1.5], [114, 4.5], [118.5, 6.5], [118.8, 1], [116.5, -3.5], [111, -3.2], [109.2, -1]],
+      [[119, -5.3], [122.5, -4.5], [125, 1.5], [120.5, 1], [119.2, -1.5]],
+      [[131, -1.5], [136, -2.2], [141, -2.6], [148, -6.5], [150.5, -10.2], [147, -9.5], [141, -8.5], [136, -5.2], [132.5, -3]],
+      // Australia
+      [
+        [114, -22], [122, -17], [127, -14], [131, -12], [136, -12.3], [136.5, -15],
+        [141, -17], [142.5, -11], [145.5, -15], [149, -21], [153.3, -28], [150, -37.5],
+        [145, -38.5], [139, -35.5], [135, -34.5], [131, -31.8], [123, -33.8], [115, -34.2],
+        [113.5, -26]
+      ],
+      // Tasmania
+      [[144.8, -41], [148.2, -41.2], [147.5, -43.4], [145.3, -43.2]],
+      // New Zealand (North & South Islands)
+      [[173, -35], [174.5, -36.8], [178, -37.7], [175.5, -41.4], [174, -40.8]],
+      [[172.8, -40.8], [174.2, -41.8], [170.5, -45.8], [167, -46.2], [168, -44.2]],
+      // Antarctica
+      [
+        [-180, -75], [-150, -76], [-120, -74], [-90, -73], [-64, -64], [-57, -65],
+        [-60, -74], [-35, -77], [-10, -71], [20, -70], [55, -67], [85, -67],
+        [115, -66], [145, -67], [170, -72], [180, -75], [180, -90], [-180, -90]
+      ]
+    ];
+
+    // Real-world major urban hubs & population corridors [lon, lat, intensity, radiusDeg]
+    const URBAN_CLUSTERS = [
+      // East Asia & Taiwan & Japan
+      [139.7, 35.7, 1.0, 2.3], // Tokyo
+      [135.5, 34.7, 0.92, 1.9], // Osaka-Kyoto-Nagoya
+      [130.4, 33.6, 0.72, 1.4], // Fukuoka
+      [127.0, 37.5, 0.95, 1.8], // Seoul
+      [129.0, 35.2, 0.76, 1.3], // Busan
+      [121.5, 25.0, 0.92, 1.1], // Taipei
+      [120.6, 24.1, 0.85, 1.1], // Taichung
+      [120.3, 22.6, 0.88, 1.1], // Kaohsiung
+      [121.5, 31.2, 1.0, 2.6], // Shanghai / Yangtze Delta
+      [118.8, 32.1, 0.86, 2.0], // Nanjing / Hangzhou
+      [116.4, 39.9, 0.98, 2.5], // Beijing-Tianjin
+      [114.5, 38.0, 0.78, 2.4], // Hebei / Shandong plain
+      [117.0, 36.6, 0.80, 2.2], // Jinan
+      [114.1, 22.5, 0.98, 2.0], // Pearl River Delta (HK-SZ-GZ)
+      [114.3, 30.6, 0.82, 2.0], // Wuhan
+      [104.1, 30.6, 0.84, 1.9], // Chengdu-Chongqing
+      [123.4, 41.8, 0.76, 1.8], // Shenyang
+      // Southeast Asia
+      [100.5, 13.7, 0.86, 1.7], // Bangkok
+      [106.7, 10.8, 0.80, 1.5], // Ho Chi Minh
+      [105.8, 21.0, 0.78, 1.5], // Hanoi
+      [103.8, 1.3, 0.90, 1.3], // Singapore-KL
+      [106.8, -6.2, 0.92, 2.2], // Jakarta-Java
+      [112.7, -7.2, 0.80, 1.8], // Surabaya
+      [121.0, 14.6, 0.85, 1.5], // Manila
+      // India & South Asia
+      [77.2, 28.6, 0.96, 2.8], // Delhi / Indo-Gangetic
+      [88.3, 22.6, 0.88, 2.5], // Kolkata / Bengal
+      [72.8, 19.1, 0.92, 2.0], // Mumbai
+      [77.6, 13.0, 0.84, 2.1], // Bengaluru / Chennai
+      [74.3, 31.5, 0.82, 2.1], // Lahore / Punjab
+      [67.0, 24.9, 0.78, 1.5], // Karachi
+      // Middle East & Nile
+      [31.2, 30.1, 0.96, 1.8], // Cairo & Nile Delta
+      [32.5, 26.2, 0.74, 1.1], // Upper Nile ribbon
+      [35.2, 32.0, 0.84, 1.4], // Levant Coast
+      [55.3, 25.2, 0.90, 1.6], // Dubai / Persian Gulf
+      [46.7, 24.7, 0.78, 1.5], // Riyadh
+      [51.4, 35.7, 0.84, 1.8], // Tehran
+      // Europe
+      [-0.1, 51.5, 0.96, 2.1], // London
+      [-2.2, 53.5, 0.82, 1.8], // Manchester-Midlands
+      [2.3, 48.8, 0.94, 2.0], // Paris
+      [4.5, 51.2, 0.96, 2.3], // Benelux / Ruhr
+      [8.7, 50.1, 0.88, 2.2], // Frankfurt / Rhine
+      [9.2, 45.5, 0.92, 2.1], // Milan / Po Valley
+      [12.5, 41.9, 0.82, 1.7], // Rome-Naples
+      [-3.7, 40.4, 0.84, 1.6], // Madrid
+      [2.1, 41.4, 0.80, 1.5], // Barcelona
+      [13.4, 52.5, 0.82, 1.9], // Berlin
+      [21.0, 52.2, 0.78, 2.0], // Warsaw
+      [18.0, 59.3, 0.74, 1.5], // Stockholm
+      [29.0, 41.0, 0.88, 1.7], // Istanbul
+      [37.6, 55.7, 0.95, 2.6], // Moscow
+      [30.3, 59.9, 0.80, 1.7], // St. Petersburg
+      // Africa
+      [3.4, 6.5, 0.84, 1.7], // Lagos
+      [28.0, -26.2, 0.86, 1.9], // Johannesburg
+      [-7.6, 33.6, 0.76, 1.6], // Casablanca
+      // North America
+      [-74.0, 40.7, 1.0, 2.5], // NYC / BosWash
+      [-71.1, 42.3, 0.88, 1.8], // Boston
+      [-77.0, 38.9, 0.90, 2.0], // Washington-Baltimore
+      [-79.4, 43.7, 0.86, 2.1], // Toronto-Detroit
+      [-87.6, 41.8, 0.92, 2.5], // Chicago / Great Lakes
+      [-84.4, 33.7, 0.84, 2.2], // Atlanta
+      [-80.2, 25.8, 0.86, 1.6], // Miami / Florida
+      [-95.4, 29.7, 0.88, 2.1], // Houston
+      [-96.8, 32.8, 0.86, 2.0], // Dallas
+      [-118.2, 34.0, 0.95, 2.1], // Los Angeles
+      [-122.4, 37.8, 0.86, 1.7], // San Francisco Bay
+      [-122.3, 47.6, 0.78, 1.5], // Seattle
+      [-99.1, 19.4, 0.90, 1.8], // Mexico City
+      // South America
+      [-46.6, -23.5, 0.94, 2.2], // São Paulo
+      [-43.2, -22.9, 0.86, 1.7], // Rio de Janeiro
+      [-58.4, -34.6, 0.88, 2.0], // Buenos Aires
+      [-70.6, -33.4, 0.78, 1.5], // Santiago
+      [-74.1, 4.7, 0.76, 1.5], // Bogota
+      [-77.0, -12.0, 0.74, 1.4], // Lima
+      // Australia
+      [151.2, -33.8, 0.84, 1.5], // Sydney
+      [144.9, -37.8, 0.80, 1.5], // Melbourne
+      [153.0, -27.5, 0.74, 1.4] // Brisbane
+    ];
+
+    // Major inter-city glowing highway filaments [lon1, lat1, lon2, lat2]
+    const HIGHWAY_LINKS = [
+      [121.5, 31.2, 116.4, 39.9], [121.5, 31.2, 114.3, 30.6], [114.3, 30.6, 114.1, 22.5],
+      [114.3, 30.6, 104.1, 30.6], [116.4, 39.9, 123.4, 41.8], [121.5, 25.0, 120.3, 22.6],
+      [139.7, 35.7, 135.5, 34.7], [135.5, 34.7, 130.4, 33.6], [127.0, 37.5, 129.0, 35.2],
+      [77.2, 28.6, 88.3, 22.6], [77.2, 28.6, 72.8, 19.1], [72.8, 19.1, 77.6, 13.0],
+      [31.2, 30.1, 32.6, 25.7], [31.2, 30.1, 35.2, 32.0],
+      [-0.1, 51.5, -2.2, 53.5], [2.3, 48.8, 4.5, 51.2], [4.5, 51.2, 8.7, 50.1],
+      [8.7, 50.1, 9.2, 45.5], [9.2, 45.5, 12.5, 41.9], [2.3, 48.8, 2.1, 41.4],
+      [8.7, 50.1, 13.4, 52.5], [13.4, 52.5, 21.0, 52.2], [37.6, 55.7, 30.3, 59.9],
+      [-71.1, 42.3, -74.0, 40.7], [-74.0, 40.7, -77.0, 38.9], [-74.0, 40.7, -79.4, 43.7],
+      [-79.4, 43.7, -87.6, 41.8], [-87.6, 41.8, -84.4, 33.7], [-84.4, 33.7, -80.2, 25.8],
+      [-95.4, 29.7, -96.8, 32.8], [-118.2, 34.0, -122.4, 37.8],
+      [-46.6, -23.5, -43.2, -22.9], [-46.6, -23.5, -58.4, -34.6]
+    ];
+
+    function buildProceduralEarthTextures() {
+      const W = 1536;
+      const H = 768;
+
+      // 1. Rasterize clean binary land mask
+      const maskCanvas = document.createElement('canvas');
+      maskCanvas.width = W;
+      maskCanvas.height = H;
+      const mCtx = maskCanvas.getContext('2d');
+      mCtx.fillStyle = '#000000';
+      mCtx.fillRect(0, 0, W, H);
+      mCtx.fillStyle = '#ffffff';
+      mCtx.strokeStyle = '#ffffff';
+      mCtx.lineWidth = 1.5;
+
+      const lonToX = (lon) => ((lon + 180) / 360) * W;
+      const latToY = (lat) => ((90 - lat) / 180) * H;
+
+      WORLD_POLYGONS.forEach((poly) => {
+        mCtx.beginPath();
+        poly.forEach(([lon, lat], idx) => {
+          const x = lonToX(lon);
+          const y = latToY(lat);
+          if (idx === 0) mCtx.moveTo(x, y);
+          else mCtx.lineTo(x, y);
+        });
+        mCtx.closePath();
+        mCtx.fill();
+        mCtx.stroke();
+      });
+
+      const maskData = mCtx.getImageData(0, 0, W, H).data;
+
+      // 2. Day Albedo & Roughness/Bump Maps
+      const dayCanvas = document.createElement('canvas');
+      dayCanvas.width = W;
+      dayCanvas.height = H;
+      const dayCtx = dayCanvas.getContext('2d');
+      const dayImg = dayCtx.createImageData(W, H);
+      const dPix = dayImg.data;
+
+      const specCanvas = document.createElement('canvas');
+      specCanvas.width = W;
+      specCanvas.height = H;
+      const specCtx = specCanvas.getContext('2d');
+      const specImg = specCtx.createImageData(W, H);
+      const sPix = specImg.data;
+
+      for (let y = 0; y < H; y++) {
+        const lat = 90 - (y / H) * 180;
+        const absLat = Math.abs(lat);
+        const theta = (y / H) * Math.PI;
+        const sinTheta = Math.sin(theta);
+        const cosTheta = Math.cos(theta);
+
+        for (let x = 0; x < W; x++) {
+          const idx = (y * W + x) * 4;
+          const lon = (x / W) * 360 - 180;
+          const phi = (x / W) * Math.PI * 2;
+
+          // Unit sphere coordinates (prevents polar distortion & seam)
+          const nx = -sinTheta * Math.cos(phi);
+          const ny = cosTheta;
+          const nz = sinTheta * Math.sin(phi);
+
+          const baseNoise = fbm3D(nx * 3.2, ny * 3.2, nz * 3.2, 5);
+          const detailNoise = fbm3D(nx * 14.0, ny * 14.0, nz * 14.0, 3);
+          const ridge = ridge3D(nx * 6.5, ny * 6.5, nz * 6.5, 4);
+
+          // Perturb coastline slightly for natural fractal bays
+          const rawMask = maskData[idx] / 255.0;
+          const coastSignal = rawMask + (detailNoise - 0.5) * 0.24;
+          const isLand = coastSignal > 0.48;
+
+          let r, g, b, roughness, elevation;
+
+          if (!isLand) {
+            // Ocean bathymetry gradient
+            const shelf = Math.max(0, Math.min(1, coastSignal * 2.1));
+            const oceanVar = baseNoise * 0.25 + detailNoise * 0.12;
+            r = 8 + shelf * 24 + oceanVar * 14;
+            g = 28 + shelf * 58 + oceanVar * 26;
+            b = 68 + shelf * 82 + oceanVar * 34;
+            roughness = 0.20;
+            elevation = 0.15;
+          } else {
+            // Continental biome & climate belts
+            elevation = Math.min(1.0, 0.35 + ridge * 0.52 + detailNoise * 0.18);
+
+            // Desert belt around 18-32 deg lat (Sahara, Arabia, Australia, Atacama)
+            const desertLatFactor = Math.exp(-Math.pow((absLat - 25.0) / 11.5, 2));
+            const isSaharaArabia = (lon > -16 && lon < 62 && lat > 14 && lat < 34) ? 1.0 : 0.0;
+            const isAusDesert = (lon > 115 && lon < 142 && lat > -30 && lat < -19) ? 0.85 : 0.0;
+            const isGobi = (lon > 78 && lon < 112 && lat > 36 && lat < 46) ? 0.75 : 0.0;
+            const aridity = Math.min(1.0, Math.max(desertLatFactor * 0.65, isSaharaArabia, isAusDesert, isGobi) * (0.65 + baseNoise * 0.55));
+
+            // Lush green forest / rainforest
+            let lr = 36 + detailNoise * 24;
+            let lg = 84 + baseNoise * 42;
+            let lb = 34 + detailNoise * 16;
+
+            // Blend to desert ochre/sand
+            const dr = 194 + detailNoise * 28;
+            const dg = 162 + detailNoise * 24;
+            const db = 108 + detailNoise * 18;
+
+            r = lr + (dr - lr) * aridity;
+            g = lg + (dg - lg) * aridity;
+            b = lb + (db - lb) * aridity;
+
+            // High mountain rock & snow
+            if (elevation > 0.76) {
+              const mFactor = Math.min(1.0, (elevation - 0.76) * 4.2);
+              r = r + (148 - r) * mFactor;
+              g = g + (144 - g) * mFactor;
+              b = b + (140 - b) * mFactor;
+            }
+
+            // Polar ice caps & Greenland
+            const polarFactor = Math.max(0, Math.min(1, (absLat - 66.0) / 10.0 + (baseNoise - 0.5) * 0.25));
+            if (polarFactor > 0.05) {
+              r = r + (238 - r) * polarFactor;
+              g = g + (244 - g) * polarFactor;
+              b = b + (250 - b) * polarFactor;
+            }
+
+            roughness = 0.88;
+          }
+
+          dPix[idx] = Math.max(0, Math.min(255, r));
+          dPix[idx + 1] = Math.max(0, Math.min(255, g));
+          dPix[idx + 2] = Math.max(0, Math.min(255, b));
+          dPix[idx + 3] = 255;
+
+          sPix[idx] = Math.round(roughness * 255);
+          sPix[idx + 1] = Math.round(elevation * 255);
+          sPix[idx + 2] = isLand ? 255 : 0;
+          sPix[idx + 3] = 255;
+        }
+      }
+      dayCtx.putImageData(dayImg, 0, 0);
+      specCtx.putImageData(specImg, 0, 0);
+
+      // 3. Night City Lights Map (strictly masked inside land polygons!)
+      const nightCanvas = document.createElement('canvas');
+      nightCanvas.width = W;
+      nightCanvas.height = H;
+      const nCtx = nightCanvas.getContext('2d');
+      nCtx.fillStyle = '#000000';
+      nCtx.fillRect(0, 0, W, H);
+
+      // Apply land clip path so zero city lights leak into oceans
+      nCtx.save();
+      nCtx.beginPath();
+      WORLD_POLYGONS.forEach((poly) => {
+        poly.forEach(([lon, lat], idx) => {
+          const x = lonToX(lon);
+          const y = latToY(lat);
+          if (idx === 0) nCtx.moveTo(x, y);
+          else nCtx.lineTo(x, y);
+        });
+        nCtx.closePath();
+      });
+      nCtx.clip();
+
+      nCtx.globalCompositeOperation = 'lighter';
+
+      // Draw inter-city highway filaments
+      HIGHWAY_LINKS.forEach(([lon1, lat1, lon2, lat2]) => {
+        const x1 = lonToX(lon1);
+        const y1 = latToY(lat1);
+        const x2 = lonToX(lon2);
+        const y2 = latToY(lat2);
+        const mx = (x1 + x2) * 0.5 + (Math.sin(lon1 + lat2) * 4.5);
+        const my = (y1 + y2) * 0.5 + (Math.cos(lat1 + lon2) * 3.5);
+
+        nCtx.strokeStyle = 'rgba(255, 152, 48, 0.36)';
+        nCtx.lineWidth = 1.25;
+        nCtx.beginPath();
+        nCtx.moveTo(x1, y1);
+        nCtx.quadraticCurveTo(mx, my, x2, y2);
+        nCtx.stroke();
+      });
+
+      // Deterministic PRNG for crisp city sub-nodes & satellite towns
+      let seed = 133799;
+      const rand = () => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+
+      URBAN_CLUSTERS.forEach(([lon, lat, intensity, radDeg]) => {
+        const cx = lonToX(lon);
+        const cy = latToY(lat);
+        const pxRad = (radDeg / 360) * W;
+
+        // Soft ambient urban light pollution halo
+        const grad = nCtx.createRadialGradient(cx, cy, 0, cx, cy, pxRad * 1.45);
+        grad.addColorStop(0, `rgba(255, 224, 140, ${0.42 * intensity})`);
+        grad.addColorStop(0.45, `rgba(255, 148, 42, ${0.22 * intensity})`);
+        grad.addColorStop(1, 'rgba(255, 110, 20, 0)');
+        nCtx.fillStyle = grad;
+        nCtx.beginPath();
+        nCtx.arc(cx, cy, pxRad * 1.45, 0, Math.PI * 2);
+        nCtx.fill();
+
+        // Bright warm-white metropolitan core
+        nCtx.fillStyle = `rgba(255, 248, 214, ${0.88 * intensity})`;
+        nCtx.beginPath();
+        nCtx.arc(cx, cy, 1.35 + intensity * 0.9, 0, Math.PI * 2);
+        nCtx.fill();
+
+        // Scattered satellite towns & suburban nodes
+        const subCount = Math.floor(24 + intensity * 38);
+        for (let i = 0; i < subCount; i++) {
+          const angle = rand() * Math.PI * 2;
+          const dist = Math.pow(rand(), 0.72) * pxRad * 1.35;
+          const sx = cx + Math.cos(angle) * dist;
+          const sy = cy + Math.sin(angle) * dist * 0.85;
+          const dotSize = 0.45 + rand() * 0.95;
+          const isHot = rand() > 0.68;
+
+          nCtx.fillStyle = isHot
+            ? `rgba(255, 238, 180, ${0.55 + rand() * 0.4})`
+            : `rgba(255, 156, 52, ${0.42 + rand() * 0.42})`;
+          nCtx.beginPath();
+          nCtx.arc(sx, sy, dotSize, 0, Math.PI * 2);
+          nCtx.fill();
+        }
+      });
+
+      nCtx.restore();
+
+      // 4. Independent 3D Spherical Cloud Texture
+      const cloudCanvas = document.createElement('canvas');
+      cloudCanvas.width = 1024;
+      cloudCanvas.height = 512;
+      const cCtx = cloudCanvas.getContext('2d');
+      const cImg = cCtx.createImageData(1024, 512);
+      const cPix = cImg.data;
+
+      for (let y = 0; y < 512; y++) {
+        const theta = (y / 512) * Math.PI;
+        const sinT = Math.sin(theta);
+        const cosT = Math.cos(theta);
+        for (let x = 0; x < 1024; x++) {
+          const idx = (y * 1024 + x) * 4;
+          const phi = (x / 1024) * Math.PI * 2;
+          const nx = -sinT * Math.cos(phi);
+          const ny = cosT;
+          const nz = sinT * Math.sin(phi);
+
+          // Swirl coordinate slightly for cyclone bands
+          const swirl = fbm3D(nx * 2.5, ny * 2.5, nz * 2.5, 3) * 0.55;
+          const cloudVal = fbm3D(nx * 4.6 + swirl, ny * 6.2, nz * 4.6 - swirl, 5);
+          const alpha = Math.max(0, Math.min(1, (cloudVal - 0.49) * 3.4));
+
+          cPix[idx] = 246;
+          cPix[idx + 1] = 250;
+          cPix[idx + 2] = 255;
+          cPix[idx + 3] = Math.round(alpha * 215);
+        }
+      }
+      cCtx.putImageData(cImg, 0, 0);
+
+      const dayTex = new THREE.CanvasTexture(dayCanvas);
+      const specTex = new THREE.CanvasTexture(specCanvas);
+      const nightTex = new THREE.CanvasTexture(nightCanvas);
+      const cloudTex = new THREE.CanvasTexture(cloudCanvas);
+
+      [dayTex, specTex, nightTex, cloudTex].forEach((t) => {
+        t.wrapS = THREE.RepeatWrapping;
+        t.wrapT = THREE.ClampToEdgeWrapping;
+        t.anisotropy = 4;
+      });
+
+      return { dayTex, specTex, nightTex, cloudTex };
+    }
+
+    function buildProceduralMoonTexture() {
+      const W = 512;
+      const H = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      const img = ctx.createImageData(W, H);
+      const p = img.data;
+
+      for (let y = 0; y < H; y++) {
+        const theta = (y / H) * Math.PI;
+        const sinT = Math.sin(theta);
+        const cosT = Math.cos(theta);
+        for (let x = 0; x < W; x++) {
+          const idx = (y * W + x) * 4;
+          const phi = (x / W) * Math.PI * 2;
+          const nx = -sinT * Math.cos(phi);
+          const ny = cosT;
+          const nz = sinT * Math.sin(phi);
+
+          const maria = fbm3D(nx * 2.6, ny * 2.6, nz * 2.6, 4);
+          const craters = ridge3D(nx * 11.0, ny * 11.0, nz * 11.0, 4);
+          const shade = 92 + maria * 96 + (craters - 0.5) * 44;
+
+          p[idx] = Math.max(40, Math.min(235, shade));
+          p[idx + 1] = Math.max(40, Math.min(232, shade * 0.99));
+          p[idx + 2] = Math.max(42, Math.min(230, shade * 0.97));
+          p[idx + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    /**
+     * =========================================================================
+     * 3. THREE.JS SCENE SETUP, GLSL DAY-NIGHT SHADERS & HIERARCHY
+     * =========================================================================
+     */
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 400);
+    camera.position.copy(SCENE_CONFIG.defaultCameraPos);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+    container.appendChild(renderer.domElement);
+
+    // Sun direction vector (updated dynamically via UTC / Terminator slider)
+    const sunDirection = new THREE.Vector3(1, 0.18, 0.6).normalize();
+
+    const sunLight = new THREE.DirectionalLight(0xfff8eb, 2.2);
+    sunLight.position.copy(sunDirection).multiplyScalar(40);
+    scene.add(sunLight);
+
+    const ambientLight = new THREE.AmbientLight(0x263b5e, 0.85);
+    scene.add(ambientLight);
+
+    // Build Textures
+    const { dayTex, specTex, nightTex, cloudTex } = buildProceduralEarthTextures();
+    const moonTex = buildProceduralMoonTexture();
+
+    // Starfield Backdrop
+    function createStarfield() {
+      const count = SCENE_CONFIG.starCount;
+      const positions = new Float32Array(count * 3);
+      const colors = new Float32Array(count * 3);
+
+      for (let i = 0; i < count; i++) {
+        const u = Math.random();
+        const v = Math.random();
+        const theta = 2 * Math.PI * u;
+        const phi = Math.acos(2 * v - 1);
+        const r = 95 + Math.random() * 55;
+
+        positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+        positions[i * 3 + 1] = r * Math.cos(phi);
+        positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+        const temp = Math.random();
+        const brightness = 0.45 + Math.random() * 0.55;
+        if (temp < 0.25) {
+          colors[i * 3] = 0.72 * brightness;
+          colors[i * 3 + 1] = 0.86 * brightness;
+          colors[i * 3 + 2] = 1.0 * brightness;
+        } else if (temp > 0.82) {
+          colors[i * 3] = 1.0 * brightness;
+          colors[i * 3 + 1] = 0.88 * brightness;
+          colors[i * 3 + 2] = 0.72 * brightness;
+        } else {
+          colors[i * 3] = 0.94 * brightness;
+          colors[i * 3 + 1] = 0.96 * brightness;
+          colors[i * 3 + 2] = 1.0 * brightness;
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+      const mat = new THREE.PointsMaterial({
+        size: 0.42,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false
+      });
+
+      const stars = new THREE.Points(geo, mat);
+      scene.add(stars);
+      return stars;
+    }
+    createStarfield();
+
+    // Earth Hierarchy: posGroup -> axialTiltHolder -> spinGroup
+    const earthPosGroup = new THREE.Group();
+    scene.add(earthPosGroup);
+
+    const earthTiltHolder = new THREE.Group();
+    earthTiltHolder.rotation.z = THREE.MathUtils.degToRad(SCENE_CONFIG.axialTiltDeg);
+    earthPosGroup.add(earthTiltHolder);
+
+    const earthSpinGroup = new THREE.Group();
+    // Initial rotation so East Asia & Europe face the viewer nicely
+    earthSpinGroup.rotation.y = -1.85;
+    earthTiltHolder.add(earthSpinGroup);
+
+    // Custom GLSL Day-Night Terminator + Ocean Specular + Elevated Night Land/Ocean Visibility Shader
+    const earthMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uDayMap: { value: dayTex },
+        uNightMap: { value: nightTex },
+        uSpecMap: { value: specTex },
+        uSunDir: { value: sunDirection }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vWorldPos = worldPos.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uDayMap;
+        uniform sampler2D uNightMap;
+        uniform sampler2D uSpecMap;
+        uniform vec3 uSunDir;
+
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        varying vec3 vWorldPos;
+
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          vec3 L = normalize(uSunDir);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+
+          float d = dot(N, L);
+
+          vec3 dayColor = texture2D(uDayMap, vUv).rgb;
+          vec3 nightColor = texture2D(uNightMap, vUv).rgb;
+          vec3 specInfo = texture2D(uSpecMap, vUv).rgb;
+          float roughness = specInfo.r;
+          float elevation = specInfo.g;
+          float isLand = specInfo.b;
+
+          // Day diffuse + subtle relief shading
+          float diff = max(d, 0.0);
+          vec3 litDay = dayColor * (diff * 1.18 + 0.08);
+
+          // Blinn-Phong Ocean Specular Reflection
+          vec3 H = normalize(L + V);
+          float specPower = mix(64.0, 8.0, roughness);
+          float specStrength = mix(0.68, 0.04, isLand);
+          float spec = pow(max(dot(N, H), 0.0), specPower) * specStrength * smoothstep(-0.05, 0.25, d);
+          litDay += vec3(1.0, 0.96, 0.88) * spec;
+
+          // Warm amber atmospheric twilight scattering along the terminator band (-0.15 <= d <= 0.10)
+          float twilightBand = smoothstep(-0.22, 0.02, d) * (1.0 - smoothstep(0.0, 0.24, d));
+          litDay += vec3(0.55, 0.22, 0.06) * twilightBand * 0.42;
+
+          // Starlight & Moonlight Night-Side Terrain/Ocean Illumination (clearly distinguishes continents & oceans)
+          float nightFacing = clamp(0.65 + 0.35 * dot(N, V), 0.0, 1.0);
+          float fresnelRim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+
+          // Midnight navy-blue ocean with subtle starlight sheen vs. slate-charcoal landmass with relief contrast
+          vec3 nightOceanBase = vec3(0.04, 0.09, 0.18) * (0.85 + 0.35 * nightFacing) + vec3(0.03, 0.07, 0.14) * fresnelRim;
+          float reliefShade = 0.78 + elevation * 0.55;
+          vec3 nightLandBase = (vec3(0.11, 0.13, 0.15) + dayColor * 0.09) * reliefShade * (0.85 + 0.25 * nightFacing);
+          vec3 nightAmbient = mix(nightOceanBase, nightLandBase, isLand);
+
+          // Smooth ignition of city lights across terminator while keeping golden-amber clusters crisp
+          float nightMask = 1.0 - smoothstep(-0.15, 0.10, d);
+          vec3 glowingCities = nightColor * (1.65 + 0.40 * nightMask);
+          vec3 litNight = nightAmbient + glowingCities * nightMask;
+
+          // Smooth day-to-night terminator blend
+          float dayWeight = smoothstep(-0.15, 0.10, d);
+          vec3 finalColor = mix(litNight, litDay, dayWeight);
+
+          gl_FragColor = vec4(finalColor, 1.0);
+        }
+      `
+    });
+
+    const earthGeo = new THREE.SphereGeometry(SCENE_CONFIG.earthRadius, 96, 64);
+    const earthMesh = new THREE.Mesh(earthGeo, earthMaterial);
+    earthMesh.userData = { nodeId: 'earth', priority: 1 };
+    earthSpinGroup.add(earthMesh);
+
+    // Cloud Layer Sphere
+    const cloudMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uCloudMap: { value: cloudTex },
+        uSunDir: { value: sunDirection }
+      },
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        void main() {
+          vUv = uv;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uCloudMap;
+        uniform vec3 uSunDir;
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        void main() {
+          vec4 c = texture2D(uCloudMap, vUv);
+          float d = dot(normalize(vWorldNormal), normalize(uSunDir));
+          float dayLight = smoothstep(-0.22, 0.25, d);
+          // Night-side clouds receive soft starlight/moonlight so swirls remain faintly visible
+          vec3 cloudCol = mix(vec3(0.16, 0.22, 0.34), vec3(0.98, 0.99, 1.0), dayLight);
+          float alpha = c.a * mix(0.32, 0.78, dayLight);
+          gl_FragColor = vec4(cloudCol, alpha);
+        }
+      `
+    });
+
+    const cloudGeo = new THREE.SphereGeometry(SCENE_CONFIG.earthRadius * SCENE_CONFIG.cloudRadiusRatio, 72, 48);
+    const cloudMesh = new THREE.Mesh(cloudGeo, cloudMaterial);
+    earthSpinGroup.add(cloudMesh);
+
+    // BackSide Fresnel Atmosphere Scattering Halo
+    const atmoMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uSunDir: { value: sunDirection }
+      },
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        varying vec3 vWorldNormal;
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vWorldPos = worldPos.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uSunDir;
+        varying vec3 vWorldNormal;
+        varying vec3 vWorldPos;
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(uSunDir);
+
+          // BackSide view dot normal is negative; abs/clamp builds limb Fresnel
+          float viewDot = clamp(1.0 + dot(N, V), 0.0, 1.0);
+          float fresnel = pow(viewDot, 2.6);
+          float sunSide = smoothstep(-0.35, 0.45, dot(-N, L));
+
+          vec3 dayScatter = vec3(0.24, 0.64, 1.0);
+          vec3 nightScatter = vec3(0.11, 0.24, 0.46);
+          vec3 col = mix(nightScatter, dayScatter, sunSide);
+
+          gl_FragColor = vec4(col * fresnel * 1.22, fresnel * mix(0.45, 0.88, sunSide));
+        }
+      `
+    });
+
+    const atmoGeo = new THREE.SphereGeometry(SCENE_CONFIG.earthRadius * SCENE_CONFIG.atmoRadiusRatio, 64, 48);
+    const atmoMesh = new THREE.Mesh(atmoGeo, atmoMaterial);
+    earthPosGroup.add(atmoMesh);
+
+    /**
+     * =========================================================================
+     * 4. SURFACE BEACONS & HIERARCHICAL ORBITING CHILD NODES (ISS & MOON)
+     * =========================================================================
+     */
+    const nodeRegistry = {};
+    const raycastTargets = [];
+
+    function latLonToVector3(latDeg, lonDeg, radius) {
+      const phi = THREE.MathUtils.degToRad(90 - latDeg);
+      const theta = THREE.MathUtils.degToRad(lonDeg + 180);
+      const x = -radius * Math.sin(phi) * Math.cos(theta);
+      const y = radius * Math.cos(phi);
+      const z = radius * Math.sin(phi) * Math.sin(theta);
+      return new THREE.Vector3(x, y, z);
+    }
+
+    // Register primary Earth node
+    nodeRegistry['earth'] = {
+      data: NODES_DATA[0],
+      targetObj: earthPosGroup,
+      getWorldPos: (out) => earthPosGroup.getWorldPosition(out)
+    };
+    raycastTargets.push(earthMesh);
+
+    // Create Surface Beacons (attached to earthSpinGroup so they rotate with continents)
+    const pulseRings = [];
+
+    NODES_DATA.filter((n) => n.type === 'beacon').forEach((node) => {
+      const pos = latLonToVector3(node.lat, node.lon, SCENE_CONFIG.earthRadius * 1.006);
+      const beaconGroup = new THREE.Group();
+      beaconGroup.position.copy(pos);
+      beaconGroup.lookAt(pos.clone().multiplyScalar(2));
+      earthSpinGroup.add(beaconGroup);
+
+      // Glowing core dot
+      const dotGeo = new THREE.SphereGeometry(0.032, 16, 16);
+      const dotMat = new THREE.MeshBasicMaterial({ color: node.color });
+      const dotMesh = new THREE.Mesh(dotGeo, dotMat);
+      beaconGroup.add(dotMesh);
+
+      // Expanding orbital telemetry ring
+      const ringGeo = new THREE.RingGeometry(0.045, 0.068, 28);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: node.color,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false
+      });
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      beaconGroup.add(ringMesh);
+      pulseRings.push({ mesh: ringMesh, phase: Math.random() * Math.PI * 2 });
+
+      // Oversized invisible hit-sphere for effortless clicking
+      const hitGeo = new THREE.SphereGeometry(0.18, 12, 12);
+      const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+      const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+      hitMesh.userData = { nodeId: node.id, priority: 3 };
+      beaconGroup.add(hitMesh);
+      raycastTargets.push(hitMesh);
+
+      nodeRegistry[node.id] = {
+        data: node,
+        targetObj: beaconGroup,
+        getWorldPos: (out) => beaconGroup.getWorldPosition(out)
+      };
+    });
+
+    // Helper to build inclined 3D orbit path line
+    function buildOrbitLine(radius, inclinationDeg, colorHex, opacity = 0.35) {
+      const points = [];
+      const segments = 128;
+      const incRad = THREE.MathUtils.degToRad(inclinationDeg);
+      const euler = new THREE.Euler(incRad, 0, 0, 'XYZ');
+
+      for (let i = 0; i <= segments; i++) {
+        const angle = (i / segments) * Math.PI * 2;
+        const pt = new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+        pt.applyEuler(euler);
+        points.push(pt);
+      }
+
+      const geo = new THREE.BufferGeometry().setFromPoints(points);
+      const mat = new THREE.LineBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: opacity,
+        depthWrite: false
+      });
+      const line = new THREE.Line(geo, mat);
+      earthPosGroup.add(line);
+      return line;
+    }
+
+    // Create ISS (Low Earth Orbit Satellite)
+    const issData = NODES_DATA.find((n) => n.id === 'iss');
+    buildOrbitLine(issData.orbitRadius, issData.inclinationDeg, 0x22d3ee, 0.38);
+
+    const issHolder = new THREE.Group();
+    issHolder.rotation.x = THREE.MathUtils.degToRad(issData.inclinationDeg);
+    earthPosGroup.add(issHolder);
+
+    const issPivot = new THREE.Group();
+    issPivot.rotation.y = issData.initialPhase;
+    issHolder.add(issPivot);
+
+    const issCraft = new THREE.Group();
+    issCraft.position.set(issData.orbitRadius, 0, 0);
+    issPivot.add(issCraft);
+
+    // ISS Truss & Solar Arrays geometry
+    const trussMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.012, 0.24, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7, roughness: 0.3 })
+    );
+    trussMesh.rotation.z = Math.PI / 2;
+    issCraft.add(trussMesh);
+
+    const panelMat = new THREE.MeshStandardMaterial({
+      color: 0x1d4ed8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.35,
+      metalness: 0.6,
+      roughness: 0.25
+    });
+    [-0.085, 0.085].forEach((offsetX) => {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.004, 0.16), panelMat);
+      wing.position.x = offsetX;
+      issCraft.add(wing);
+    });
+
+    const issHit = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 12, 12),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    issHit.userData = { nodeId: 'iss', priority: 4 };
+    issCraft.add(issHit);
+    raycastTargets.push(issHit);
+
+    nodeRegistry['iss'] = {
+      data: issData,
+      targetObj: issCraft,
+      getWorldPos: (out) => issCraft.getWorldPosition(out)
+    };
+
+    // Create Moon (Natural Satellite on 5.14 deg inclined orbit)
+    const moonData = NODES_DATA.find((n) => n.id === 'moon');
+    buildOrbitLine(moonData.orbitRadius, moonData.inclinationDeg, 0x94a3b8, 0.26);
+
+    const moonHolder = new THREE.Group();
+    moonHolder.rotation.x = THREE.MathUtils.degToRad(moonData.inclinationDeg);
+    earthPosGroup.add(moonHolder);
+
+    const moonPivot = new THREE.Group();
+    moonPivot.rotation.y = moonData.initialPhase;
+    moonHolder.add(moonPivot);
+
+    const moonMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(moonData.radius, 48, 36),
+      new THREE.MeshStandardMaterial({
+        map: moonTex,
+        bumpMap: moonTex,
+        bumpScale: 0.015,
+        roughness: 0.9
+      })
+    );
+    moonMesh.position.set(moonData.orbitRadius, 0, 0);
+    moonMesh.userData = { nodeId: 'moon', priority: 2 };
+    moonPivot.add(moonMesh);
+    raycastTargets.push(moonMesh);
+
+    const moonHit = new THREE.Mesh(
+      new THREE.SphereGeometry(moonData.radius * 1.45, 12, 12),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    moonHit.userData = { nodeId: 'moon', priority: 3 };
+    moonMesh.add(moonHit);
+    raycastTargets.push(moonHit);
+
+    nodeRegistry['moon'] = {
+      data: moonData,
+      targetObj: moonMesh,
+      getWorldPos: (out) => moonMesh.getWorldPosition(out)
+    };
+
+    /**
+     * =========================================================================
+     * 5. INTERACTIVE TELEPORT HUD, CHRONO & TERMINATOR CONTROLS
+     * =========================================================================
+     */
+    let activeNodeId = 'earth';
+    let isFrozen = false;
+    let timeScale = 1.0;
+
+    // Camera orbit & smooth focus state
+    let camYaw = 0.12;
+    let camPitch = 0.34;
+    let camDist = 6.5;
+    let targetCamDist = 6.5;
+    const currentLookTarget = new THREE.Vector3(0, 0, 0);
+    const desiredLookTarget = new THREE.Vector3(0, 0, 0);
+
+    const warpNav = document.getElementById('warpNav');
+    const panel = document.getElementById('panel');
+    const panelPersona = document.getElementById('panelPersona');
+    const panelTitle = document.getElementById('panelTitle');
+    const panelSector = document.getElementById('panelSector');
+    const panelCards = document.getElementById('panelCards');
+    const panelStats = document.getElementById('panelStats');
+    const panelSummary = document.getElementById('panelSummary');
+
+    const liveCoordsEl = document.getElementById('liveCoords');
+    const liveDistEl = document.getElementById('liveDist');
+    const liveSolarEl = document.getElementById('liveSolar');
+
+    // Populate Left Warp Navigation Sidebar
+    function renderWarpNav() {
+      warpNav.innerHTML = '<div class="nav-section-label">ORBITAL WARP // 觀測跳躍</div>';
+      NODES_DATA.forEach((node) => {
+        const btn = document.createElement('button');
+        btn.className = 'warp-btn' + (node.parentId ? ' child-btn' : '') + (node.id === activeNodeId ? ' active' : '');
+        btn.style.setProperty('--node-color', node.color);
+        btn.dataset.id = node.id;
+        btn.innerHTML = `
+          <span>${node.name}</span>
+          <span class="warp-badge"></span>
+        `;
+        btn.addEventListener('click', () => selectNode(node.id, true));
+        warpNav.appendChild(btn);
+      });
+    }
+
+    function selectNode(nodeId, moveCamera = true) {
+      const entry = nodeRegistry[nodeId];
+      if (!entry) return;
+      activeNodeId = nodeId;
+      const node = entry.data;
+
+      // Update active button state
+      document.querySelectorAll('.warp-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.id === nodeId);
+      });
+
+      // Populate Right HUD Inspector
+      panel.classList.remove('hidden');
+      panelPersona.textContent = node.persona;
+      panelTitle.textContent = node.name;
+      panelSector.textContent = node.sector;
+
+      panelCards.innerHTML = node.cards
+        .map(
+          (c) => `
+          <div class="tac-card ${c.severity === 'warn' ? 'warn' : ''}">
+            <div class="tac-card-title">${c.title}</div>
+            <div class="tac-card-desc">${c.desc}</div>
+          </div>
+        `
+        )
+        .join('');
+
+      panelStats.innerHTML = node.stats
+        .map(
+          ([k, v]) => `
+          <tr>
+            <td>${k}</td>
+            <td>${v}</td>
+          </tr>
+        `
+        )
+        .join('');
+
+      panelSummary.textContent = node.summary;
+
+      if (moveCamera) {
+        targetCamDist = node.cameraDist;
+        // Align camera azimuth smoothly toward surface beacon so the city lights face the viewer
+        if (node.type === 'beacon') {
+          const wp = new THREE.Vector3();
+          entry.getWorldPos(wp);
+          camYaw = Math.atan2(wp.x, wp.z);
+          camPitch = Math.max(-0.85, Math.min(0.85, Math.asin(wp.y / wp.length())));
+        }
+      }
+    }
+
+    document.getElementById('closePanelBtn').addEventListener('click', () => {
+      panel.classList.add('hidden');
+    });
+
+    // Chrono Controls (Freeze & Speed)
+    const freezeBtn = document.getElementById('freezeBtn');
+    const freezeIcon = document.getElementById('freezeIcon');
+    const freezeText = document.getElementById('freezeText');
+    const speedSlider = document.getElementById('speedSlider');
+    const speedVal = document.getElementById('speedVal');
+
+    function setFreeze(state) {
+      isFrozen = state;
+      freezeBtn.classList.toggle('paused', isFrozen);
+      freezeIcon.textContent = isFrozen ? '▶' : '❚❚';
+      freezeText.textContent = isFrozen ? '恢復運行' : '定格時間';
+    }
+
+    freezeBtn.addEventListener('click', () => setFreeze(!isFrozen));
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && document.activeElement.tagName !== 'INPUT') {
+        e.preventDefault();
+        setFreeze(!isFrozen);
+      }
+    });
+
+    speedSlider.addEventListener('input', (e) => {
+      timeScale = parseFloat(e.target.value);
+      speedVal.textContent = timeScale.toFixed(1) + 'x';
+      if (isFrozen) setFreeze(false);
+    });
+
+    // Terminator / Solar Longitude Slider
+    const sunSlider = document.getElementById('sunSlider');
+    const sunVal = document.getElementById('sunVal');
+
+    function updateSunFromSlider(deg) {
+      const rad = THREE.MathUtils.degToRad(deg);
+      sunDirection.set(Math.cos(rad), 0.18, Math.sin(rad)).normalize();
+      sunLight.position.copy(sunDirection).multiplyScalar(40);
+
+      // Convert angle to simulated UTC clock display
+      const totalMinutes = Math.round(((deg % 360) / 360) * 1440);
+      const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
+      const mm = String(totalMinutes % 60).padStart(2, '0');
+      sunVal.textContent = `${hh}:${mm}`;
+    }
+
+    sunSlider.addEventListener('input', (e) => {
+      updateSunFromSlider(parseFloat(e.target.value));
+    });
+    updateSunFromSlider(parseFloat(sunSlider.value));
+
+    /**
+     * =========================================================================
+     * 6. POINTER DRAG ORBIT, ZOOM & RAYCAST DISAMBIGUATION
+     * =========================================================================
+     */
+    let isDragging = false;
+    let downX = 0;
+    let downY = 0;
+    let lastX = 0;
+    let lastY = 0;
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNDC = new THREE.Vector2();
+
+    container.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      downX = lastX = e.clientX;
+      downY = lastY = e.clientY;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+
+      camYaw -= dx * 0.0055;
+      camPitch = Math.max(-1.38, Math.min(1.38, camPitch + dy * 0.0055));
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (!isDragging) return;
+      isDragging = false;
+
+      const moveDist = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (moveDist < 6) {
+        // Treat as click -> Raycast selection
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObjects(raycastTargets, false);
+
+        if (hits.length > 0) {
+          // Prioritize smaller beacons & satellites over primary Earth sphere
+          hits.sort((a, b) => (b.object.userData.priority || 0) - (a.object.userData.priority || 0));
+          const chosenId = hits[0].object.userData.nodeId;
+          if (chosenId) {
+            selectNode(chosenId, true);
+          }
+        }
+      }
+    });
+
+    container.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const zoomFactor = Math.exp(e.deltaY * 0.0011);
+        targetCamDist = Math.max(1.15, Math.min(18.0, targetCamDist * zoomFactor));
+      },
+      { passive: false }
+    );
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Initialize UI
+    renderWarpNav();
+    selectNode('earth', false);
+
+    /**
+     * =========================================================================
+     * 7. ANIMATION LOOP (SIMULATION DT vs. CAMERA RAW DT)
+     * =========================================================================
+     */
+    const clock = new THREE.Clock();
+    const tmpWorldPos = new THREE.Vector3();
+    const tmpNormal = new THREE.Vector3();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const rawDt = Math.min(clock.getDelta(), 0.05);
+      const simDt = isFrozen ? 0 : rawDt * timeScale;
+
+      // 1. Update Planetary Rotation & Cloud Drift
+      if (simDt > 0) {
+        earthSpinGroup.rotation.y += simDt * 0.085;
+        cloudMesh.rotation.y += simDt * 0.028;
+
+        // Orbit ISS & Moon
+        issPivot.rotation.y += simDt * issData.orbitSpeed;
+        issCraft.rotation.y -= simDt * 0.35;
+        moonPivot.rotation.y += simDt * moonData.orbitSpeed;
+        // Tidal locking: Moon faces Earth
+        moonMesh.rotation.y = -moonPivot.rotation.y;
+      }
+
+      // 2. Animate Beacon Pulse Rings
+      const elapsed = clock.elapsedTime;
+      pulseRings.forEach((item) => {
+        const wave = (elapsed * 1.4 + item.phase) % 1.0;
+        const scale = 0.8 + wave * 1.75;
+        item.mesh.scale.set(scale, scale, 1);
+        item.mesh.material.opacity = (1.0 - wave) * 0.85;
+      });
+
+      // 3. Smooth Camera Tracking & Spherical Orbit
+      const activeEntry = nodeRegistry[activeNodeId] || nodeRegistry['earth'];
+      activeEntry.getWorldPos(desiredLookTarget);
+      currentLookTarget.lerp(desiredLookTarget, 1 - Math.exp(-rawDt * 6.5));
+      camDist += (targetCamDist - camDist) * (1 - Math.exp(-rawDt * 7.5));
+
+      const horizDist = camDist * Math.cos(camPitch);
+      camera.position.set(
+        currentLookTarget.x + horizDist * Math.sin(camYaw),
+        currentLookTarget.y + camDist * Math.sin(camPitch),
+        currentLookTarget.z + horizDist * Math.cos(camYaw)
+      );
+      camera.lookAt(currentLookTarget);
+
+      // 4. Update Live Telemetry Readouts
+      activeEntry.getWorldPos(tmpWorldPos);
+      liveCoordsEl.textContent = `${tmpWorldPos.x.toFixed(2)}, ${tmpWorldPos.y.toFixed(2)}, ${tmpWorldPos.z.toFixed(2)}`;
+
+      const distR = tmpWorldPos.length() / SCENE_CONFIG.earthRadius;
+      liveDistEl.textContent = activeNodeId === 'earth' ? '0.00 R⊕ (地心基準)' : `${distR.toFixed(2)} R⊕`;
+
+      if (activeNodeId === 'earth') {
+        liveSolarEl.textContent = '全球晨昏線即時演算';
+      } else {
+        tmpNormal.copy(tmpWorldPos).normalize();
+        const solarDot = tmpNormal.dot(sunDirection);
+        const elevDeg = Math.round(THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, solarDot)))));
+        let phaseText = '白晝日照區';
+        if (solarDot < -0.15) phaseText = '黑夜點燈區 (燈網全開)';
+        else if (solarDot <= 0.10) phaseText = '晨昏過渡帶 (暮光點燈)';
+        liveSolarEl.textContent = `${elevDeg}° // ${phaseText}`;
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.onload = function () {
+      animate();
+    };
+  </script>
+</body>
+</html>
